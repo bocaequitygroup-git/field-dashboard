@@ -176,18 +176,20 @@
   #reasonDlg{max-width:420px;} #reasonDlg textarea{width:100%;min-height:80px;padding:8px;font-size:14px;font-family:inherit;background:var(--bg,#0f1511);color:var(--text);border:1px solid var(--border);border-radius:6px;box-sizing:border-box;}
   dialog label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px;} dialog .inline-in{width:100%;padding:8px;font-size:14px;}
   .err{color:var(--danger);font-size:12px;margin-top:8px;min-height:16px;}
-  /* Zone sign-off (ACT_013): urgent, so it is red wherever it appears */
-  .zd-badge{display:inline-block;min-width:18px;padding:0 6px;margin-left:6px;border-radius:999px;background:#fff;color:#b8321f;font-weight:800;font-size:11px;line-height:18px;text-align:center;}
-  .zd-badge:empty{display:none;}
-  .btn.zd-btn.alert{background:var(--danger);animation:zdPulse 1.6s infinite;}
-  .zd-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--danger);color:#fff;padding:10px 20px;font-size:13px;font-weight:600;}
-  .zd-banner[hidden]{display:none;}
-  .zd-banner .btn{background:#fff;color:#b8321f;font-weight:700;}
-  #zoneDlg{max-width:560px;width:calc(100% - 32px);}
-  .zd-card{border:1px solid var(--border);border-left:4px solid var(--danger);border-radius:8px;padding:12px;margin-bottom:10px;background:var(--panel2);}
-  .zd-warn{background:rgba(224,165,61,.15);color:var(--warn);border-radius:6px;padding:8px 10px;margin-top:8px;font-size:12px;}
-  @keyframes zdPulse{0%{box-shadow:0 0 0 0 rgba(224,85,61,.65);}70%{box-shadow:0 0 0 9px rgba(224,85,61,0);}100%{box-shadow:0 0 0 0 rgba(224,85,61,0);}}
-  @media (prefers-reduced-motion:reduce){.btn.zd-btn.alert{animation:none;}}
+  /* Irrigation water monitor (read-only). Water-flow status is shown apart from worker activity status. */
+  .irr-sum{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;}
+  .irr-chip{background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:6px 12px;min-width:92px;}
+  .irr-chip b{display:block;font-size:18px;line-height:1.2;}
+  .irr-chip span{font-size:11px;color:var(--muted);}
+  .irr-chip.alert{border-color:var(--danger);} .irr-chip.alert b{color:var(--danger);}
+  .irr-chip.warn{border-color:var(--warn);} .irr-chip.warn b{color:var(--warn);}
+  .irr-scroll{overflow-x:auto;max-height:460px;overflow-y:auto;}
+  #irrTable{min-width:860px;}
+  #irrTable td{vertical-align:top;}
+  .irr-sub{font-size:11px;color:var(--muted);margin-top:2px;line-height:1.4;}
+  .irr-flag{display:block;font-size:11px;color:var(--warn);margin-top:2px;} .irr-flag.bad{color:var(--danger);}
+  .pill.flowing{background:rgba(74,157,224,.2);color:var(--blue);}
+  .panel-head .count.attn{color:var(--danger);}
   footer{padding:16px 20px;text-align:center;font-size:11px;color:var(--muted);border-top:1px solid var(--border);}
 .act-link{cursor:pointer;} .act-link:hover td{background:rgba(0,0,0,.035);}
 .kv{display:flex;justify-content:space-between;gap:12px;padding:4px 0;font-size:12.5px;border-bottom:1px solid rgba(0,0,0,.07);}
@@ -206,13 +208,11 @@
   <div class="status-block">
     <span class="sync-dot"></span>
     <span id="syncLabel">Connecting…</span>
-    <button class="btn zd-btn" id="zdBtn" type="button" onclick="zdOpen()" title="Irrigation zone traces waiting for manager sign-off">Zone sign-off<span class="zd-badge" id="zdBadge"></span></button>
     <button class="refresh-btn" id="refreshIcon" title="Refresh now" type="button"><span class="ricon">&#8635;</span></button>
     <span id="todayLabel"></span>
     <span id="authBlock"></span>
   </div>
 </header>
-<div id="zdBanner" class="zd-banner" role="alert" hidden></div>
 
 <main>
   <div class="kpi-grid">
@@ -327,6 +327,18 @@
     </div>
     </div>
   </div>
+
+  <div class="panel" id="irrPanel">
+    <div class="panel-head">
+      <span class="icon">&#128167;</span>
+      <div class="titles"><h2>Irrigation Water Monitor</h2><div class="desc" id="irrDesc">Read-only · water-flow clock is separate from worker labor time</div></div>
+      <div class="count" id="irrCount" title="Runs needing attention: cutoff passed, closure outstanding, overrun or exception">0</div>
+    </div>
+    <div class="panel-body">
+      <div id="irrBody"><div class="empty">Sign in as a manager to see irrigation water status.</div></div>
+      <div class="note">Read-only view of the irrigation backend. Assignments, starting water, pausing workers and valve control stay in the manager and worker apps. Closure is shown as worker-attested unless independently verified. Hydraulic runtime is the water clock (flow start to confirmed physical closure); labor time is the worker clock.</div>
+    </div>
+  </div>
 </main>
 
 <dialog id="loginDlg">
@@ -336,12 +348,6 @@
   <label for="liPin">PIN</label><input class="inline-in" id="liPin" type="password" inputmode="numeric" autocomplete="current-password">
   <div class="err" id="liErr"></div>
   <div class="bar"><button class="btn" id="liGo" type="button">Sign in</button><button class="btn secondary" type="button" onclick="$('loginDlg').close()">Cancel</button></div>
-</dialog>
-<dialog id="zoneDlg">
-  <h2 style="font-size:15px;margin:0 0 4px;">Irrigation zone sign-off</h2>
-  <div class="meta" style="font-size:12px;color:var(--muted);line-height:1.4;">Zone traces that workers recorded with ACT_013 wait here. Signing off sets that bed&rsquo;s irrigation zone and releases the zone lock for that bed only. The worker&rsquo;s zone is preselected; change it only if you disagree. A zone already on file is never overwritten. Rejecting changes nothing.</div>
-  <div id="zoneBody" style="margin-top:12px;"></div>
-  <div class="bar"><button class="btn secondary" type="button" onclick="zdLoad()">Refresh</button><button class="btn secondary" type="button" onclick="$('zoneDlg').close()">Close</button></div>
 </dialog>
 <dialog id="profDlg" style="max-width:520px;width:calc(100% - 32px);">
   <div id="profBody"></div>
@@ -356,7 +362,7 @@
   <div class="bar" style="margin-top:12px;"><button class="btn" id="rsGo" type="button" disabled>Submit and verify</button><button class="btn secondary" id="rsCancel" type="button">Cancel</button></div>
 </dialog>
 <div id="pvToast" role="status" aria-live="polite"></div>
-<footer id="sourceFooter" data-build="2026-11-09-scroll">Source: live workbook feed. Sign in as a manager to verify. <span style="opacity:.6">· layout 11-09 scroll</span></footer>
+<footer id="sourceFooter" data-build="2026-11-29-irrigation-monitor">Source: live workbook feed. Sign in as a manager to verify. <span style="opacity:.6">· layout 11-29 irrigation monitor</span></footer>
 
 <script>
 
@@ -698,7 +704,7 @@ function computeAll(){
         <td>${esc(userName(s.Worker_ID))}</td>
         <td>${esc(s.Bed_ID)}</td>
         <td>${esc(actLbl_(s)||'—')}</td>
-        <td><span class="pill ${(s.Status||'').toLowerCase()}">${esc(s.Status||'—')}</span></td>
+        <td><span class="pill ${(s.Status||'').toLowerCase()}">${esc(s.Status||'—')}</span>${irrWaterTag(s)}</td>
         <td>${s.Start_Time ? fmtDate(s.Start_Time) : (s.Assigned_Time ? 'Assigned ' + fmtDate(s.Assigned_Time) : '—')}</td>
         <td>${String(s.Status||'').toUpperCase()==='COMPLETED' && s.End_Time ? esc(fmtDT(s.End_Time)) : ''}</td>
         <td>${reviewCell(s)}</td>
@@ -986,108 +992,115 @@ async function lbdOpen(i, fromBed){
   catch (e) { body.innerHTML = back() + lbdBudgetHtml(l) + `<div class="err" style="margin-top:12px;">${esc(e.message || 'Could not load the activity profile.')}</div>`; }
 }
 
-/* ---------- Zone sign-off (ACT_013): manager queue. get-zone-trace-queue / verify-zone-trace / reject-zone-trace ----------
- * Same rules as ranch_aab and the manager app: the zone must be IRR-Z01..IRR-Z07 (no free text), the server never overwrites a zone
- * already on file, nothing here touches commissioning flags. Needs the manager sign-in (the queue is not public), so the button is always
- * there but asks for sign-in first. The count is polled while signed in; the button, banner and tab title turn red when something waits. */
-const ZD_ZONES = ['IRR-Z01','IRR-Z02','IRR-Z03','IRR-Z04','IRR-Z05','IRR-Z06','IRR-Z07'];
-const ZD = { items:[], loaded:false, polling:false, last:0, drafts:{} }, ZD_TITLE0 = document.title;
-function zdDraft(id){
-  if(!ZD.drafts[id]){ const t=ZD.items.find(x=>String(x.Trace_ID)===String(id)), obs=t?String(t.Observed_Zone_Canonical||'').trim().toUpperCase():'';
-    ZD.drafts[id]={zone:ZD_ZONES.indexOf(obs)>=0?obs:'',busy:false,err:'',conflict:'',rejecting:false,reason:''}; }
-  return ZD.drafts[id];
+/* ---------- Irrigation water monitor (read-only): get-irrigation-water-dashboard (manager sign-in) ----------
+ * Shows what the irrigation backend already produces, and nothing more. It never assigns, starts water, pauses a worker or touches a valve.
+ * Water-flow state (Water_Flow_*, Authorized_Cutoff_At, physical closure) is shown apart from worker activity status (Start/Pause/End).
+ * Hydraulic runtime comes from the water clock only; labor minutes come from the worker clock only. The two are never blended.
+ * The route is manager-only, so signed out the panel asks for sign-in. It is refreshed with the rest of the board (pvRefresh) and the
+ * countdowns are recomputed from Authorized_Cutoff_At every few seconds while any run is flowing. */
+const IRR = { rows:[], bySession:{}, loaded:false, err:'', busy:false, at:0, sig:'' };
+const IRR_OPEN = ['ASSIGNED','ACTIVE','PAUSED','EXCEPTION'];
+const IRR_ORDER = { 'closure-gap':0, 'cutoff-passed':1, 'flowing':2, 'exception':3, 'active-no-water':4, 'assigned':5, 'closed':6, 'ended-no-water':7 };
+function irrWho(id){ const u=(DATA.USERS||[]).find(u=>String(u.Worker_ID||'').toLowerCase()===String(id||'').toLowerCase()); return (u&&u.Name)||id||'\u2014'; }
+function irrDur(sec){ sec=Math.max(0,Math.round(Number(sec)||0)); const h=Math.floor(sec/3600), m=Math.floor((sec%3600)/60), s=sec%60; return h? h+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0') : m+':'+String(s).padStart(2,'0'); }
+function irrMin(v){ if(v===null||v===undefined||v==='') return ''; const n=Number(v); return isFinite(n) ? (Math.round(n*10)/10)+' min' : ''; }
+function irrState(r, now){
+  const open = IRR_OPEN.indexOf(String(r.sessionStatus||'').toUpperCase())>=0;
+  const wf = String(r.waterFlowStatus||'NOT_STARTED').toUpperCase();
+  const cut = r.authorizedCutoffAt ? Date.parse(r.authorizedCutoffAt) : NaN;
+  if(wf==='FLOWING'){
+    if(!open) return 'closure-gap';                       // worker row is closed but water was never confirmed off
+    return (isFinite(cut) && now>=cut) ? 'cutoff-passed' : 'flowing';
+  }
+  if(wf==='CLOSED') return 'closed';
+  if(String(r.sessionStatus||'').toUpperCase()==='EXCEPTION') return 'exception';
+  if(String(r.sessionStatus||'').toUpperCase()==='ASSIGNED') return 'assigned';
+  return open ? 'active-no-water' : 'ended-no-water';
 }
-function zdPaint(){
-  const n = AUTH.token && ZD.loaded ? ZD.items.length : 0, open = $('zoneDlg') && $('zoneDlg').open;
-  $('zdBadge').textContent = n ? String(n) : ''; $('zdBtn').classList.toggle('alert', n>0);
-  const ban = $('zdBanner'); ban.hidden = !(n>0) || open;
-  if(!ban.hidden) ban.innerHTML = '<span>⚠ '+n+' irrigation zone trace'+(n>1?'s are':' is')+' waiting for your sign-off. Irrigation on '+(n>1?'those beds is':'that bed is')+' held until you approve.</span><button class="btn" type="button" onclick="zdOpen()">Review now</button>';
-  document.title = (n?'('+n+') ':'') + ZD_TITLE0;
+function irrVerif(r){ const v=String(r.closureVerification||'').toUpperCase(); return v==='INDEPENDENTLY_VERIFIED' ? 'Independently verified' : v==='WORKER_ATTESTED' ? 'Worker-attested' : (r.physicalClosureSource ? 'Source: '+r.physicalClosureSource : ''); }
+function irrLabel(r, st){
+  switch(st){
+    case 'flowing': return {short:'flowing', cls:'flowing'};
+    case 'cutoff-passed': return {short:'cutoff passed', cls:'open'};
+    case 'closure-gap': return {short:'closure outstanding', cls:'open'};
+    case 'closed': return {short:'closed \u00B7 '+(String(r.closureVerification||'').toUpperCase()==='INDEPENDENTLY_VERIFIED'?'verified':'worker-attested'), cls:String(r.closureVerification||'').toUpperCase()==='INDEPENDENTLY_VERIFIED'?'verified':'completed'};
+    case 'ended-no-water': return {short:'never started', cls:'assigned'};
+    default: return {short:'not started', cls:'assigned'};
+  }
 }
-async function zdFetch(){ const r = await api('get-zone-trace-queue', {}, 30000); return Array.isArray(r) ? r : (r && (r.traces||r.items)) || []; }
-function zdOpen(){
-  if(!AUTH.token){ openLogin('Sign in to review zone traces.'); return; }
-  $('zoneBody').innerHTML = '<div class="meta">Loading zone traces…</div>';
-  if(!$('zoneDlg').open) $('zoneDlg').showModal();
-  zdPaint(); zdLoad();
+/* Second pill on the Worker Location Board: the worker's activity status stays as it was, the water state is added under it. */
+function irrWaterTag(s){
+  const r = IRR.bySession[String(s&&s.Session_ID||'')]; if(!r) return '';
+  const l = irrLabel(r, irrState(r, Date.now()));
+  return '<div style="margin-top:4px;"><span class="pill '+l.cls+'" title="Water-flow status. The status pill above is the worker\u2019s activity status.">Water: '+esc(l.short)+'</span></div>';
 }
-async function zdLoad(){
-  try{ ZD.items = await zdFetch(); ZD.loaded = true; ZD.last = Date.now(); zdRender(); }
-  catch(e){ $('zoneBody').innerHTML = '<div class="err">'+esc(e.message||'Could not load the zone-trace queue.')+'</div>'; }
-  zdPaint();
-}
-function zdRender(){
-  const box = $('zoneBody'); if(!box) return;
-  if(!ZD.items.length){ box.innerHTML = '<div class="meta">No zone traces are waiting for sign-off.</div>'; return; }
-  box.innerHTML = ZD.items.map(t=>{
-    const id=String(t.Trace_ID||''), d=zdDraft(id), a=attr(id), obs=String(t.Observed_Zone_Canonical||'').trim(), raw=String(t.Observed_Zone_Raw||'').trim();
-    const when = t.Timestamp ? new Date(t.Timestamp).toLocaleString() : '', mismatch = !!(d.zone && obs && d.zone!==obs);
-    let h = '<div class="zd-card"><div style="font-weight:700;">'+esc(t.Bed_ID||'')+' <span class="meta" style="font-weight:400;">· cohort '+esc(t.Cohort_ID||'—')+'</span></div>'+
-      '<div class="meta" style="font-size:12px;">Worker '+esc(t.Worker_ID||'—')+(when?' · submitted '+esc(when):'')+'</div>'+
-      '<div class="meta" style="font-size:12px;"><b>Worker recorded:</b> '+(obs?esc(obs):raw?'“'+esc(raw)+'” (not a recognized zone)':'nothing recognized')+'</div>'+
-      (t.Line_Notes?'<div class="meta" style="font-size:12px;"><b>Line / emitter notes:</b> '+esc(t.Line_Notes)+'</div>':'');
-    if(d.conflict) h += '<div class="zd-warn"><b>Zone conflict: not signed off.</b> '+esc(d.conflict)+' Nothing was changed. Check the bed on site, then reject this trace if the recorded zone is wrong.</div>';
-    if(!d.rejecting){
-      h += '<label>Zone to sign off'+(d.zone&&d.zone===obs?' (as recorded by the worker)':'')+'</label><select class="inline-in" data-zd-zone="'+a+'"><option value="">Choose a zone…</option>'+ZD_ZONES.map(z=>'<option value="'+z+'"'+(d.zone===z?' selected':'')+'>'+z+'</option>').join('')+'</select>';
-      if(mismatch) h += '<div class="meta" style="color:var(--warn);font-size:12px;margin-top:4px;">The worker recorded '+esc(obs)+'. You are signing off '+esc(d.zone)+'.</div>';
-      if(d.err) h += '<div class="err">'+esc(d.err)+'</div>';
-      h += '<div class="bar"><button class="btn" type="button" data-zd="approve" data-id="'+a+'"'+(d.busy||!d.zone?' disabled':'')+'>'+(d.busy?'Signing off…':'Approve and sign off')+'</button><button class="btn secondary" type="button" data-zd="reject-open" data-id="'+a+'"'+(d.busy?' disabled':'')+'>Reject</button></div>';
-    } else {
-      h += '<label>Why is this trace being rejected? (required)</label><textarea class="inline-in" style="width:100%;min-height:60px;font-family:inherit;" maxlength="300" data-zd-reason="'+a+'">'+esc(d.reason)+'</textarea>';
-      if(d.err) h += '<div class="err">'+esc(d.err)+'</div>';
-      h += '<div class="bar"><button class="btn" type="button" data-zd="reject" data-id="'+a+'"'+(d.busy?' disabled':'')+'>'+(d.busy?'Rejecting…':'Confirm reject')+'</button><button class="btn secondary" type="button" data-zd="reject-cancel" data-id="'+a+'"'+(d.busy?' disabled':'')+'>Cancel</button></div>';
-    }
-    return h+'</div>';
+function irrRender(){
+  const body = $('irrBody'); if(!body) return;
+  const cnt = $('irrCount'), desc = $('irrDesc');
+  if(!AUTH.token){ cnt.textContent='0'; cnt.classList.remove('attn'); body.innerHTML='<div class="empty">Sign in as a manager to see irrigation water status.</div>'; return; }
+  if(!IRR.loaded){ cnt.textContent='0'; cnt.classList.remove('attn'); body.innerHTML = IRR.err ? '<div class="err">'+esc(IRR.err)+'</div>' : '<div class="meta">Loading irrigation runs\u2026</div>'; return; }
+  const now = Date.now();
+  const rows = IRR.rows.map(r=>({r, st:irrState(r, now)}));
+  const n = (f)=>rows.filter(f).length;
+  const c = {
+    notStarted: n(x=>x.st==='assigned'||x.st==='active-no-water'||x.st==='exception'&&String(x.r.waterFlowStatus||'NOT_STARTED').toUpperCase()==='NOT_STARTED'),
+    flowing: n(x=>x.st==='flowing'),
+    cutoff: n(x=>x.st==='cutoff-passed'),
+    gap: n(x=>x.st==='closure-gap'),
+    overrun: n(x=>x.r.overrunFlag===true),
+    exc: n(x=>String(x.r.sessionStatus||'').toUpperCase()==='EXCEPTION'),
+    closed: n(x=>x.st==='closed')
+  };
+  const attn = n(x=>x.st==='cutoff-passed'||x.st==='closure-gap'||x.r.overrunFlag===true||String(x.r.sessionStatus||'').toUpperCase()==='EXCEPTION');
+  cnt.textContent = String(attn); cnt.classList.toggle('attn', attn>0);
+  desc.textContent = 'Read-only \u00B7 water-flow clock is separate from worker labor time \u00B7 updated ' + new Date(IRR.at).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit',second:'2-digit'});
+  const chip = (v,label,cls)=>'<div class="irr-chip'+(cls&&v?' '+cls:'')+'"><b>'+v+'</b><span>'+label+'</span></div>';
+  let h = '<div class="irr-sum">'+chip(c.notStarted,'Water not started')+chip(c.flowing,'Water flowing')+chip(c.cutoff,'Cutoff passed, awaiting closure','alert')+
+    chip(c.gap,'Worker closed, water not confirmed off','alert')+chip(c.overrun,'Overruns','warn')+chip(c.exc,'Session exceptions','warn')+chip(c.closed,'Closure confirmed')+'</div>';
+  if(!rows.length){ body.innerHTML = h + '<div class="empty">No irrigation runs in the last 14 days.</div>'; return; }
+  rows.sort((a,b)=> (IRR_ORDER[a.st]-IRR_ORDER[b.st]) || (Date.parse(b.r.waterFlowStartedAt||'')||0)-(Date.parse(a.r.waterFlowStartedAt||'')||0) || String(a.r.bedId).localeCompare(String(b.r.bedId),undefined,{numeric:true}));
+  h += '<div class="irr-scroll"><table id="irrTable"><thead><tr><th>Bed</th><th>Worker</th><th>Worker activity</th><th>Water</th><th>Authorized cutoff</th><th>Physical closure</th><th>Hydraulic runtime / labor</th><th>Flags</th></tr></thead><tbody>';
+  h += rows.map(({r,st})=>{
+    const l = irrLabel(r, st), cut = r.authorizedCutoffAt ? Date.parse(r.authorizedCutoffAt) : NaN, sess = String(r.sessionStatus||'').toUpperCase();
+    let water = '<span class="pill '+l.cls+'">'+esc(l.short)+'</span>';
+    if(r.waterFlowStartedAt) water += '<div class="irr-sub">Started '+esc(fmtDT(r.waterFlowStartedAt))+'</div>';
+    if(st==='flowing' && isFinite(cut)) water += '<div class="irr-sub">'+irrDur((cut-now)/1000)+' to cutoff</div>';
+    if((st==='cutoff-passed'||st==='closure-gap') && isFinite(cut)) water += '<div class="irr-sub" style="color:var(--danger);">Cutoff passed '+irrDur((now-cut)/1000)+' ago</div>';
+    const mode = r.operatingMode ? '<div class="irr-sub">'+esc(r.operatingMode.replace('_',' '))+'</div>' : '';
+    const cutCell = r.authorizedCutoffAt ? esc(fmtDT(r.authorizedCutoffAt)) + (r.cutoffCommandedAt ? '<div class="irr-sub">Cutoff commanded '+esc(fmtDT(r.cutoffCommandedAt))+(r.cutoffMethod?' \u00B7 '+esc(r.cutoffMethod==='AUTOMATIC_ZONE_SOLENOID'?'automatic zone solenoid':r.cutoffMethod==='MANUAL_ALERT'?'manual alert':r.cutoffMethod):'')+'</div>' : (r.cutoffMethod?'<div class="irr-sub">'+esc(r.cutoffMethod==='AUTOMATIC_ZONE_SOLENOID'?'Automatic zone solenoid':r.cutoffMethod==='MANUAL_ALERT'?'Manual alert':r.cutoffMethod)+'</div>':'')) : '<span class="meta">\u2014</span>';
+    const clos = r.physicalClosureConfirmedAt ? esc(fmtDT(r.physicalClosureConfirmedAt)) + '<div class="irr-sub">'+esc(irrVerif(r))+'</div>' : (st==='flowing'||st==='cutoff-passed'||st==='closure-gap' ? '<span style="color:var(--danger);">Not confirmed</span>' : '<span class="meta">\u2014</span>');
+    const hyd = irrMin(r.hydraulicRuntimeMinutes), lab = irrMin(r.workerLaborMinutes);
+    const rt = (hyd ? '<div>Water <b>'+esc(hyd)+'</b></div>' : (st==='flowing'||st==='cutoff-passed'||st==='closure-gap' ? '<div class="irr-sub">Water: still flowing</div>' : '')) + (lab ? '<div class="irr-sub">Labor '+esc(lab)+'</div>' : '') || '<span class="meta">\u2014</span>';
+    let flags = '';
+    if(r.overrunFlag===true) flags += '<span class="irr-flag bad">Overrun'+(Number(r.overrunSeconds)>0?' '+irrDur(r.overrunSeconds):'')+'</span>';
+    if(sess==='PAUSED' && (st==='flowing'||st==='cutoff-passed')) flags += '<span class="irr-flag bad">Worker paused, water still running</span>';
+    if(st==='closure-gap') flags += '<span class="irr-flag bad">Session '+esc(sess.toLowerCase())+' without confirmed valve closure</span>';
+    if(sess==='EXCEPTION') flags += '<span class="irr-flag">Session exception open</span>';
+    return '<tr><td>'+esc(r.bedId||'\u2014')+mode+'</td><td>'+esc(irrWho(r.workerId))+'</td><td><span class="pill '+esc(sess.toLowerCase())+'">'+esc(sess||'\u2014')+'</span></td><td>'+water+'</td><td>'+cutCell+'</td><td>'+clos+'</td><td>'+rt+'</td><td>'+(flags||'<span class="meta">\u2014</span>')+'</td></tr>';
   }).join('');
+  body.innerHTML = h + '</tbody></table></div>';
 }
-function zdDrop(id){ ZD.items = ZD.items.filter(x=>String(x.Trace_ID)!==String(id)); delete ZD.drafts[id]; zdRender(); zdPaint(); }
-async function zdApprove(id){
-  const d=zdDraft(id), t=ZD.items.find(x=>String(x.Trace_ID)===String(id)); if(d.busy||!t) return;
-  if(ZD_ZONES.indexOf(d.zone)<0){ d.err='Choose one of IRR-Z01 to IRR-Z07.'; zdRender(); return; }
-  d.busy=true; d.err=''; d.conflict=''; zdRender();
-  try{ await api('verify-zone-trace',{traceId:id,zone:d.zone}); zdDrop(id); }
-  catch(e){ d.busy=false; if(e.code==='ALREADY_VERIFIED'||e.code==='ZONE_CONFLICT_WITH_RECORD') d.conflict=e.message||'This bed already has a zone on file.'; else d.err=e.message||'Could not sign off this trace.'; zdRender(); }
-}
-async function zdReject(id){
-  const d=zdDraft(id), reason=String(d.reason||'').trim(); if(d.busy) return;
-  if(!reason){ d.err='Enter why this trace is being rejected.'; zdRender(); return; }
-  d.busy=true; d.err=''; zdRender();
-  try{ await api('reject-zone-trace',{traceId:id,reason}); zdDrop(id); }
-  catch(e){ d.busy=false; d.err=e.message||'Could not reject this trace.'; zdRender(); }
-}
-document.addEventListener('click', e=>{
-  const b = e.target.closest && e.target.closest('[data-zd]'); if(!b) return;
-  const id=b.dataset.id, k=b.dataset.zd, d=zdDraft(id);
-  if(k==='approve') zdApprove(id);
-  else if(k==='reject-open'){ d.rejecting=true; d.reason=''; d.err=''; zdRender(); }
-  else if(k==='reject-cancel'){ d.rejecting=false; d.reason=''; d.err=''; zdRender(); }
-  else if(k==='reject') zdReject(id);
-});
-document.addEventListener('change', e=>{ const el=e.target.closest&&e.target.closest('[data-zd-zone]'); if(el){ const d=zdDraft(el.dataset.zdZone); d.zone=el.value; d.err=''; zdRender(); } });
-document.addEventListener('input', e=>{ const el=e.target.closest&&e.target.closest('[data-zd-reason]'); if(el) zdDraft(el.dataset.zdReason).reason=el.value; });
-$('zoneDlg').addEventListener('close', zdPaint);
-async function zdPoll(){
-  if(!AUTH.token || ZD.polling || document.hidden) return;
-  ZD.polling=true; ZD.last=Date.now();
+async function irrLoad(){
+  if(!AUTH.token){ IRR.rows=[]; IRR.bySession={}; IRR.loaded=false; IRR.err=''; IRR.sig=''; irrRender(); return; }
+  if(IRR.busy) return; IRR.busy = true;
   try{
-    const list=await zdFetch(), old=ZD.items.map(t=>String(t.Trace_ID)), first=!ZD.loaded, fresh=list.filter(t=>old.indexOf(String(t.Trace_ID))<0);
-    const busy=Object.keys(ZD.drafts).some(k=>ZD.drafts[k].busy)||(document.activeElement&&/^(TEXTAREA|SELECT)$/.test(document.activeElement.tagName));
-    ZD.items=list; ZD.loaded=true;
-    if(!first&&fresh.length&&typeof pvProgress==='function') pvProgress('err','New zone trace waiting for sign-off: bed '+(fresh[0].Bed_ID||'')+(fresh.length>1?' and '+(fresh.length-1)+' more':'')+'.',9000);
-    if($('zoneDlg').open&&!busy) zdRender();
-    zdPaint();
-  }catch(e){ /* quiet: keeps the last count */ }
-  ZD.polling=false;
+    const r = await api('get-irrigation-water-dashboard', {sinceDays:14}, 30000);
+    const rows = Array.isArray(r) ? r : (r && r.rows) || [];
+    IRR.rows = rows; IRR.bySession = {}; rows.forEach(x=>{ if(x && x.sessionId) IRR.bySession[String(x.sessionId)] = x; });
+    IRR.loaded = true; IRR.err = ''; IRR.at = Date.now();
+  }catch(e){ IRR.err = e.message || 'Could not load the irrigation water status.'; if(!IRR.loaded) IRR.rows = []; }
+  IRR.busy = false; irrRender();
+  const sig = IRR.rows.map(x=>x.sessionId+':'+x.waterFlowStatus).join('|');
+  if(sig !== IRR.sig){ IRR.sig = sig; if(DATA.BED_MASTER) computeAll(); }   // repaint the Worker Location Board water tags only when something changed
 }
-setInterval(()=>{ if(AUTH.token && Date.now()-ZD.last >= (ZD.loaded?15000:0)) zdPoll(); }, 3000);
-document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) zdPoll(); });
+setInterval(()=>{ if(!document.hidden && IRR.rows.some(r=>String(r.waterFlowStatus||'').toUpperCase()==='FLOWING')) irrRender(); }, 5000);
+
 function renderAuth(){
   $('authBlock').innerHTML = AUTH.token
     ? `${esc(AUTH.name||AUTH.id)} · <button class="refresh-btn" onclick="signOut()">Sign out</button>`
     : `<button class="btn" onclick="openLogin()">Manager sign-in</button>`;
   renderLbDetail(); lbdLoad(false);
-  if(!AUTH.token){ ZD.items=[]; ZD.loaded=false; ZD.drafts={}; }
-  zdPaint(); zdPoll();
+  irrLoad();
 }
 function openLogin(msg){ $('liErr').textContent = msg||''; $('liPin').value=''; $('loginDlg').showModal(); $('liId').focus(); }
 async function doLogin(){
@@ -1217,7 +1230,7 @@ function pvApplyServerDefaults(){
 }
 function pvTog(k,on){ if(on) PV.sel[k]=true; else delete PV.sel[k]; const n=pendingActivities().filter(x=>PV.sel[x.key]).length, b=$('pvGo'); if(b){ b.disabled=!n; b.textContent=n?'Verify selected ('+n+')':'Verify selected'; } }
 function pvAll(on){ PV.sel={}; if(on) pendingActivities().forEach(x=>{PV.sel[x.key]=true;}); renderPending(); }
-async function pvRefresh(){ PV.sd={}; await Promise.all([loadFeed(), loadToday()]); }
+async function pvRefresh(){ PV.sd={}; await Promise.all([loadFeed(), loadToday(), irrLoad()]); }
 let pvToastTimer=null;
 function pvProgress(kind, msg, ms){
   const t=$('pvToast'); clearTimeout(pvToastTimer);
