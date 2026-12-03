@@ -339,11 +339,22 @@
       <div class="note">Read-only view of the irrigation backend. Assignments, starting water, pausing workers and valve control stay in the manager and worker apps. Closure is shown as worker-attested unless independently verified. Hydraulic runtime is the water clock (flow start to confirmed physical closure); labor time is the worker clock.</div>
     </div>
   </div>
+  <div class="panel" id="hydPanel" style="display:none">
+    <div class="panel-head">
+      <span class="icon">&#9881;</span>
+      <div class="titles"><h2>Hydraulic Approval</h2><div class="desc">Engineer sign-off for the pump and mainline values · live water cannot start until approved</div></div>
+      <div class="count" id="hydCount" title="Irrigation runs waiting on approval">0</div>
+    </div>
+    <div class="panel-body">
+      <div id="hydBody"><div class="meta">Loading hydraulic status&hellip;</div></div>
+      <div class="note">Approval is tied to the pump capacity and mainline diameter currently on IRRIGATION_MASTER. If either value is edited afterwards the approval is voided automatically and live water starts are blocked again. Managers cannot set Engineer approved. Planning and assigning runs are never blocked by this.</div>
+    </div>
+  </div>
 </main>
 
 <dialog id="loginDlg">
-  <h2 style="font-size:15px;margin:0 0 4px;">Manager sign-in</h2>
-  <div class="meta" style="font-size:12px;color:var(--muted);">Sign in to verify activities, plantings and beds from this dashboard.</div>
+  <h2 style="font-size:15px;margin:0 0 4px;">Manager / Engineer sign-in</h2>
+  <div class="meta" style="font-size:12px;color:var(--muted);">Managers sign in to verify activities, plantings and beds. Engineers sign in to approve the pump and mainline values.</div>
   <label for="liId">Worker ID</label><input class="inline-in" id="liId" autocomplete="username">
   <label for="liPin">PIN</label><input class="inline-in" id="liPin" type="password" inputmode="numeric" autocomplete="current-password">
   <div class="err" id="liErr"></div>
@@ -744,9 +755,9 @@ function computeAll(){
 // ============================================================
 // Manager sign-in + verification (same routes as the manager app and ranch_aab)
 // ============================================================
-const APP_NAME = 'VPOS_dashboard';          // role gate in Auth.gs: Manager, Founder
+const APP_NAME = 'VPOS_dashboard';          // role gate in Auth.gs: Manager, Founder, Engineer
 const SESSION_KEY = 'vpos_dashboard_session';
-const AUTH = { token:'', name:'', id:'' };
+const AUTH = { token:'', name:'', id:'', role:'' };   // role: from the login reply, used only to choose which panels to show; the server re-checks every action
 let TODAY = null, PV = { plant:[], block:[], proposedN:0, sel:{}, busy:false };
 const attr = (s) => esc(s).replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 try{ const o = JSON.parse(sessionStorage.getItem(SESSION_KEY)||'null'); if(o && o.token) Object.assign(AUTH,o); }catch(e){}
@@ -776,6 +787,7 @@ function renderActProfile(p){
 }
 async function openActProfile(sessionId){
   const dlg=$('profDlg'), body=$('profBody');
+  if(isEngineer()){ body.innerHTML='<div class="meta">The activity profile is for managers.</div>'; dlg.showModal(); return; }
   if(!AUTH.token){
     body.innerHTML='<div class="meta">Sign in as a manager to view the full activity profile.</div><div class="bar" style="margin-top:12px;"><button class="btn" type="button" onclick="$(\'profDlg\').close();openLogin()">Manager sign-in</button></div>';
     dlg.showModal(); return;
@@ -869,7 +881,7 @@ function lbdH(h){ const r = Math.round(Number(h || 0) * 100) / 100; return (r % 
 function lbdKey(lb){ return (lb.from || '') + '|' + (lb.to || ''); }
 async function lbdLoad(force){
   const lb = DATA.LABOR_BUDGET;
-  if (!AUTH.token || !lb || !lb.counts) { renderLbDetail(); return; }
+  if (!AUTH.token || isEngineer() || !lb || !lb.counts) { renderLbDetail(); return; }
   const key = lbdKey(lb);
   if (LBD.loading || (!force && LBD.data && LBD.key === key)) return;
   LBD.loading = true; LBD.err = ''; renderLbDetail();
@@ -884,7 +896,7 @@ async function lbdLoad(force){
 function renderLbDetail(){
   const box = $('lbDetail'); if (!box) return;
   const lb = DATA.LABOR_BUDGET;
-  if (!lb || !lb.counts) { box.innerHTML = ''; return; }
+  if (!lb || !lb.counts || isEngineer()) { box.innerHTML = ''; return; }
   if (!AUTH.token) {
     box.innerHTML = `<div class="lbd-wrap"><div class="meta">Sign in as a manager to see which activities went over budget.</div>
       <button class="btn" style="margin-top:8px;" onclick="openLogin('Sign in to see labor budget details.')">Manager sign-in</button></div>`;
@@ -1081,7 +1093,7 @@ function irrRender(){
   body.innerHTML = h + '</tbody></table></div>';
 }
 async function irrLoad(){
-  if(!AUTH.token){ IRR.rows=[]; IRR.bySession={}; IRR.loaded=false; IRR.err=''; IRR.sig=''; irrRender(); return; }
+  if(!AUTH.token || isEngineer()){ IRR.rows=[]; IRR.bySession={}; IRR.loaded=false; IRR.err=''; IRR.sig=''; irrRender(); return; }
   if(IRR.busy) return; IRR.busy = true;
   try{
     const r = await api('get-irrigation-water-dashboard', {sinceDays:14}, 30000);
@@ -1095,12 +1107,73 @@ async function irrLoad(){
 }
 setInterval(()=>{ if(!document.hidden && IRR.rows.some(r=>String(r.waterFlowStatus||'').toUpperCase()==='FLOWING')) irrRender(); }, 5000);
 
+/* ---------- Role view: an Engineer sees only the Hydraulic Approval panel. Every manager route would be refused for that role, so those panels are hidden
+   and their loads skipped. This is display only; the server checks the role on every call. ---------- */
+function isEngineer(){ return !!AUTH.token && String(AUTH.role||'').trim().toLowerCase() === 'engineer'; }
+function applyRoleView(){
+  const eng = isEngineer();
+  const hide = (el, on) => { if(el) el.style.display = on ? 'none' : ''; };
+  hide($('irrPanel'), eng);
+  hide($('pvBody') && $('pvBody').closest('.panel'), eng);
+  hide($('hydPanel'), !eng);
+}
+
+/* ---------- Hydraulic Approval (Engineer only): get-hydraulic-status / set-hydraulic-status ---------- */
+const HYD = { d:null, err:'', busy:false, msg:'' };
+const HYD_LABEL = { ENGINEER_APPROVED:'Engineer approved', PROVISIONAL:'Provisional', DESIGN_PENDING:'Design pending' };
+async function hydLoad(){
+  if(!isEngineer()){ HYD.d = null; HYD.err = ''; hydRender(); return; }
+  if(HYD.busy) return; HYD.busy = true; hydRender();
+  try{ HYD.d = await api('get-hydraulic-status', {}, 30000); HYD.err = ''; }
+  catch(e){ HYD.err = e.message || 'Could not read the hydraulic status.'; }
+  HYD.busy = false; hydRender();
+}
+async function hydSet(status){
+  const d = HYD.d; if(!d || HYD.busy || !isEngineer()) return;
+  const q = status === 'ENGINEER_APPROVED'
+    ? 'Approve ' + d.operatingPointMaxGpm + ' GPM pump capacity at its operating head and a ' + d.mainlineDiameterIn + ' in mainline internal diameter as an engineer?\n\nThe approval is tied to these exact values. Editing either value later voids it.'
+    : 'Withdraw the engineer approval? Live water starts will be blocked until an engineer approves again.';
+  if(!window.confirm(q)) return;
+  HYD.busy = true; HYD.msg = ''; hydRender();
+  try{ const r = await api('set-hydraulic-status', { status: status }, 30000); HYD.msg = 'Status set to ' + (HYD_LABEL[r.status||status] || status).toLowerCase() + '.'; }
+  catch(e){ HYD.err = e.message || 'Could not change the hydraulic status.'; }
+  HYD.busy = false; await hydLoad();
+}
+function hydRender(){
+  const body = $('hydBody'), cnt = $('hydCount'); if(!body) return;
+  const d = HYD.d;
+  if(!d){ cnt.textContent = '0'; cnt.classList.remove('attn'); body.innerHTML = HYD.err ? '<div class="err">' + esc(HYD.err) + '</div><button class="btn secondary" style="margin-top:8px;" onclick="hydLoad()">Try again</button>' : '<div class="meta">Loading hydraulic status\u2026</div>'; return; }
+  const ok = d.state === 'ENGINEER_APPROVED', waiting = Number(d.runsWaiting) || 0, blank = (v) => (v === null || v === undefined || v === '') ? '<span class="meta">Not entered</span>' : esc(v);
+  cnt.textContent = String(waiting); cnt.classList.toggle('attn', !ok && waiting > 0);
+  const chip = '<span class="wg-badge ' + (ok ? 'ok' : 'warn') + '">' + esc(HYD_LABEL[d.state] || d.state) + '</span>';
+  const kv = (k, v) => '<div class="kv"><span class="meta">' + k + '</span><span style="text-align:right;">' + v + '</span></div>';
+  const list = (d.runsWaitingList || []).slice(0, 10).map(x => '<div class="meta">' + esc(x.bedId) + (x.zoneId ? ' \u00b7 ' + esc(x.zoneId) : '') + (x.workerId ? ' \u00b7 ' + esc(x.workerId) : '') + '</div>').join('');
+  const more = (d.runsWaitingList || []).length > 10 ? '<div class="meta">and ' + ((d.runsWaitingList || []).length - 10) + ' more</div>' : '';
+  const canApprove = !ok && d.complete && !d.errorCode && !HYD.busy;
+  const hint = d.errorCode ? '<div class="err" style="margin-top:8px;">' + esc(d.message || d.errorCode) + '</div>'
+             : (!d.complete ? '<div class="meta" style="margin-top:8px;">Enter Operating_Point_Max_GPM and Mainline_Internal_Diameter_In on the same IRRIGATION_MASTER row before approving.</div>' : '')
+             + (d.message && !ok ? '<div class="meta" style="margin-top:8px;">' + esc(d.message) + '</div>' : '');
+  body.innerHTML = '<div style="margin-bottom:8px;">' + chip + '</div>'
+    + kv('Pump capacity at operating head', d.operatingPointMaxGpm != null ? blank(d.operatingPointMaxGpm) + ' GPM' : blank(null))
+    + kv('Mainline internal diameter', d.mainlineDiameterIn != null ? blank(d.mainlineDiameterIn) + ' in' : blank(null))
+    + kv('Approved by', ok && d.approvedBy ? esc(d.approvedBy) + (d.approvedAt ? ' \u00b7 ' + esc(fmtDT(d.approvedAt)) : '') : '<span class="meta">Not approved</span>')
+    + kv('Runs waiting on approval', waiting ? '<b>' + waiting + '</b>' : '0') + list + more
+    + hint
+    + '<div class="bar" style="margin-top:12px;">'
+    + (ok ? '<button class="btn secondary" type="button" ' + (HYD.busy ? 'disabled' : '') + ' onclick="hydSet(\'DESIGN_PENDING\')">Withdraw approval</button>'
+          : '<button class="btn" type="button" ' + (canApprove ? '' : 'disabled') + ' onclick="hydSet(\'ENGINEER_APPROVED\')">' + (HYD.busy ? 'Working\u2026' : 'Approve as engineer') + '</button>')
+    + '<button class="btn secondary" type="button" ' + (HYD.busy ? 'disabled' : '') + ' onclick="hydLoad()">Refresh</button></div>'
+    + (HYD.msg ? '<div class="meta" style="margin-top:8px;">' + esc(HYD.msg) + '</div>' : '');
+}
+
 function renderAuth(){
   $('authBlock').innerHTML = AUTH.token
     ? `${esc(AUTH.name||AUTH.id)} · <button class="refresh-btn" onclick="signOut()">Sign out</button>`
-    : `<button class="btn" onclick="openLogin()">Manager sign-in</button>`;
+    : `<button class="btn" onclick="openLogin()">Sign in</button>`;
+  applyRoleView();
   renderLbDetail(); lbdLoad(false);
   irrLoad();
+  hydLoad();
 }
 function openLogin(msg){ $('liErr').textContent = msg||''; $('liPin').value=''; $('loginDlg').showModal(); $('liId').focus(); }
 async function doLogin(){
@@ -1109,17 +1182,17 @@ async function doLogin(){
   $('liGo').disabled = true;
   try{
     const r = await api('login', {workerId:id, pin, app:APP_NAME, device:String(navigator.userAgent||'').slice(0,120)});
-    Object.assign(AUTH,{token:r.token, name:r.name, id:r.workerId}); saveAuth(); $('loginDlg').close(); renderAuth(); await loadToday();
+    Object.assign(AUTH,{token:r.token, name:r.name, id:r.workerId, role:r.role||''}); saveAuth(); $('loginDlg').close(); renderAuth(); await loadToday();
   }catch(e){ $('liErr').textContent = e.message; }
   $('liGo').disabled = false;
 }
 function signOut(msg){
   if(AUTH.token) api('logout',{}).catch(()=>{});
-  Object.assign(AUTH,{token:'',name:'',id:''}); saveAuth(); TODAY=null; PV.sel={}; renderAuth(); if(DATA.BED_MASTER) computeAll();
+  Object.assign(AUTH,{token:'',name:'',id:'',role:''}); saveAuth(); TODAY=null; HYD.d=null; HYD.err=''; PV.sel={}; renderAuth(); if(DATA.BED_MASTER) computeAll();
   if(typeof msg==='string' && msg) $('syncLabel').textContent = msg;
 }
 async function loadToday(){
-  if(!AUTH.token){ TODAY=null; return; }
+  if(!AUTH.token || isEngineer()){ TODAY=null; return; }   // get-manager-today-view is manager-only
   try{ TODAY = await api('get-manager-today-view', {}, 60000); }catch(e){ console.error(e); TODAY=null; }
   if(DATA.BED_MASTER) computeAll();
 }
