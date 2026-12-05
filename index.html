@@ -1012,6 +1012,34 @@ async function lbdOpen(i, fromBed){
  * countdowns are recomputed from Authorized_Cutoff_At every few seconds while any run is flowing. */
 const IRR = { rows:[], bySession:{}, loaded:false, err:'', busy:false, at:0, sig:'' };
 const IRR_OPEN = ['ASSIGNED','ACTIVE','PAUSED','EXCEPTION'];
+/* Post-irrigation check, early stop, gallons and additional-water requests, joined to each run by Session_ID (read-only). */
+const IRRX = { map:{}, req:{}, at:0, busy:false };
+function irrXReq_(d){ const t=String(d||''), pick=k=>{ const m=t.match(new RegExp(k+'=([^;]*)')); return m?m[1].trim():''; }; const i=t.indexOf('observations='); return { reason:pick('reason'), obs:i>=0?t.slice(i+13).trim():'', originalGallons:pick('originalGallons') }; }
+async function irrXLoad_(){
+  if(IRRX.busy || Date.now()-IRRX.at < 20000) return; IRRX.busy=true;
+  try{
+    const hist = await api('get-activity-history', { dateRange:{ start:new Date(Date.now()-14*86400000).toISOString(), end:new Date(Date.now()+86400000).toISOString() }, filters:{ activityName:'Irrigation' } }, 60000);
+    IRRX.map={}; (Array.isArray(hist)?hist:[]).forEach(x=>{ const sid=String(x.Session_ID||'').trim(); if(sid && String(x.Activity_Name||'').trim()==='Irrigation') IRRX.map[sid]=x; });
+    const q = await api('get-daily-queue', {}, 30000);
+    IRRX.req={}; ((q&&q.attention)||[]).forEach(it=>{ const d=String(it.detail||''); if(d.indexOf('[SUPPLEMENTAL_WATER]')!==0) return; const m=d.match(/sessionId=([^;]*)/); if(m) IRRX.req[m[1].trim()]=irrXReq_(d); });
+  }catch(e){ /* keep what was loaded */ }
+  IRRX.at=Date.now(); IRRX.busy=false; irrRender();
+}
+function irrXFlags_(r){
+  const sid=String(r.sessionId||''), x=IRRX.map[sid], q=IRRX.req[sid]; let h='';
+  if(x){
+    const f=String(x.Inspection_Findings||'');
+    if(!f) h+='<span class="irr-flag">Post-irrigation check not recorded</span>';
+    if(/Far end reached: NO/i.test(f)) h+='<span class="irr-flag bad">Far end not reached</span>';
+    const d=/Distribution: (POOR|UNEVEN)/i.exec(f); if(d) h+='<span class="irr-flag bad">Distribution '+d[1].toLowerCase()+'</span>';
+    if(/Leaks: YES/i.test(f)) h+='<span class="irr-flag bad">Leak seen</span>';
+    if(/Blockages: YES/i.test(f)) h+='<span class="irr-flag bad">Blockage seen</span>';
+    const hyd=Number(r.hydraulicRuntimeMinutes), auth=Number(x.Authorized_Runtime_Minutes);
+    if(String(r.waterFlowStatus||'').toUpperCase()==='CLOSED' && isFinite(hyd) && isFinite(auth) && auth>0 && hyd<auth-1) h+='<span class="irr-flag">Stopped early: '+esc(irrMin(hyd))+' of '+esc(irrMin(auth))+'</span>';
+  }
+  if(q) h+='<span class="irr-flag bad">Additional water requested</span>';
+  return h;
+}
 const IRR_ORDER = { 'closure-gap':0, 'cutoff-passed':1, 'flowing':2, 'exception':3, 'active-no-water':4, 'assigned':5, 'closed':6, 'ended-no-water':7 };
 function irrWho(id){ const u=(DATA.USERS||[]).find(u=>String(u.Worker_ID||'').toLowerCase()===String(id||'').toLowerCase()); return (u&&u.Name)||id||'\u2014'; }
 function irrDur(sec){ sec=Math.max(0,Math.round(Number(sec)||0)); const h=Math.floor(sec/3600), m=Math.floor((sec%3600)/60), s=sec%60; return h? h+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0') : m+':'+String(s).padStart(2,'0'); }
@@ -1088,6 +1116,7 @@ function irrRender(){
     if(sess==='PAUSED' && (st==='flowing'||st==='cutoff-passed')) flags += '<span class="irr-flag bad">Worker paused, water still running</span>';
     if(st==='closure-gap') flags += '<span class="irr-flag bad">Session '+esc(sess.toLowerCase())+' without confirmed valve closure</span>';
     if(sess==='EXCEPTION') flags += '<span class="irr-flag">Session exception open</span>';
+    flags += irrXFlags_(r);
     return '<tr><td>'+esc(r.bedId||'\u2014')+mode+'</td><td>'+esc(irrWho(r.workerId))+'</td><td><span class="pill '+esc(sess.toLowerCase())+'">'+esc(sess||'\u2014')+'</span></td><td>'+water+'</td><td>'+cutCell+'</td><td>'+clos+'</td><td>'+rt+'</td><td>'+(flags||'<span class="meta">\u2014</span>')+'</td></tr>';
   }).join('');
   body.innerHTML = h + '</tbody></table></div>';
@@ -1101,7 +1130,7 @@ async function irrLoad(){
     IRR.rows = rows; IRR.bySession = {}; rows.forEach(x=>{ if(x && x.sessionId) IRR.bySession[String(x.sessionId)] = x; });
     IRR.loaded = true; IRR.err = ''; IRR.at = Date.now();
   }catch(e){ IRR.err = e.message || 'Could not load the irrigation water status.'; if(!IRR.loaded) IRR.rows = []; }
-  IRR.busy = false; irrRender();
+  IRR.busy = false; irrRender(); irrXLoad_();
   const sig = IRR.rows.map(x=>x.sessionId+':'+x.waterFlowStatus).join('|');
   if(sig !== IRR.sig){ IRR.sig = sig; if(DATA.BED_MASTER) computeAll(); }   // repaint the Worker Location Board water tags only when something changed
 }
