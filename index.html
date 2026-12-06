@@ -1025,6 +1025,32 @@ async function irrXLoad_(){
   }catch(e){ /* keep what was loaded */ }
   IRRX.at=Date.now(); IRRX.busy=false; irrRender();
 }
+/* Approve additional water from the monitor: the manager sets the gallons; the server makes a NEW run on the same bed (same rate as the original run). */
+const IRRD = {};
+function irrDForm_(r){
+  const sid=String(r.sessionId||''), q=IRRX.req[sid], d=IRRD[sid];
+  if(d && d.ok) return '<div class="irr-sub" style="color:#0a6e3a;font-weight:700;">'+esc(d.ok)+'</div>';
+  if(!q) return '';
+  const s=IRRD[sid]||(IRRD[sid]={gal:'',busy:false,err:'',ok:''});
+  return '<div class="irr-sub" style="margin-top:6px;"><b>Reason:</b> '+esc(q.reason||'\u2014')+(q.obs?' \u00B7 '+esc(q.obs):'')+'</div>'
+    +'<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">'
+    +'<input type="number" min="0" step="any" placeholder="Additional gallons" aria-label="Additional gallons to approve" data-irrd-input="'+esc(sid)+'" value="'+esc(s.gal)+'" style="width:130px;"> '
+    +'<button type="button" data-irrd="'+esc(sid)+'" '+(s.busy?'disabled':'')+'>'+(s.busy?'Creating new run\u2026':'Approve and create new run')+'</button></div>'
+    +(s.err?'<div class="irr-flag bad">'+esc(s.err)+'</div>':'');
+}
+async function irrDApprove_(sid){
+  const d=IRRD[sid]; if(!d || d.busy) return;
+  const gal=Number(d.gal);
+  if(!(gal>0)){ d.err='Enter the additional gallons (more than zero).'; irrRender(); return; }
+  d.busy=true; d.err=''; irrRender();
+  try{
+    await api('approve-additional-water', { sessionId:sid, approvedGallons:gal }, 240000);
+    d.ok='Approved. A new irrigation run was created for '+gal+' gal. The original run is unchanged.';
+  }catch(e){ d.err='Not approved: '+(e.message||'unknown error')+'. No run was created unless the list shows a new one.'; }
+  d.busy=false; IRRX.at=0; irrRender(); irrLoad();
+}
+document.addEventListener('input', e=>{ const t=e.target.closest('[data-irrd-input]'); if(!t) return; const sid=t.dataset.irrdInput; (IRRD[sid]||(IRRD[sid]={gal:'',busy:false,err:'',ok:''})).gal=t.value; });
+document.addEventListener('click', e=>{ const t=e.target.closest('[data-irrd]'); if(t && t.tagName==='BUTTON') irrDApprove_(t.dataset.irrd); });
 function irrXFlags_(r){
   const sid=String(r.sessionId||''), x=IRRX.map[sid], q=IRRX.req[sid]; let h='';
   if(x){
@@ -1116,7 +1142,7 @@ function irrRender(){
     if(sess==='PAUSED' && (st==='flowing'||st==='cutoff-passed')) flags += '<span class="irr-flag bad">Worker paused, water still running</span>';
     if(st==='closure-gap') flags += '<span class="irr-flag bad">Session '+esc(sess.toLowerCase())+' without confirmed valve closure</span>';
     if(sess==='EXCEPTION') flags += '<span class="irr-flag">Session exception open</span>';
-    flags += irrXFlags_(r);
+    flags += irrXFlags_(r) + irrDForm_(r);
     return '<tr><td>'+esc(r.bedId||'\u2014')+mode+'</td><td>'+esc(irrWho(r.workerId))+'</td><td><span class="pill '+esc(sess.toLowerCase())+'">'+esc(sess||'\u2014')+'</span></td><td>'+water+'</td><td>'+cutCell+'</td><td>'+clos+'</td><td>'+rt+'</td><td>'+(flags||'<span class="meta">\u2014</span>')+'</td></tr>';
   }).join('');
   body.innerHTML = h + '</tbody></table></div>';
@@ -1134,7 +1160,8 @@ async function irrLoad(){
   const sig = IRR.rows.map(x=>x.sessionId+':'+x.waterFlowStatus).join('|');
   if(sig !== IRR.sig){ IRR.sig = sig; if(DATA.BED_MASTER) computeAll(); }   // repaint the Worker Location Board water tags only when something changed
 }
-setInterval(()=>{ if(!document.hidden && IRR.rows.some(r=>String(r.waterFlowStatus||'').toUpperCase()==='FLOWING')) irrRender(); }, 5000);
+setInterval(()=>{ const ae=document.activeElement; if(ae && ae.dataset && ae.dataset.irrdInput) return;   /* do not wipe a gallons figure while it is being typed */
+  if(!document.hidden && IRR.rows.some(r=>String(r.waterFlowStatus||'').toUpperCase()==='FLOWING')) irrRender(); }, 5000);
 
 /* ---------- Role view: an Engineer sees only the Hydraulic Approval panel. Every manager route would be refused for that role, so those panels are hidden
    and their loads skipped. This is display only; the server checks the role on every call. ---------- */
