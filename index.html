@@ -61,6 +61,15 @@
   .lbd-tbl .num{text-align:right;white-space:nowrap;}
   .lbd-tbl .over{color:var(--danger);font-weight:700;}
   .lbd-tbl .rule{font-size:11px;color:var(--muted);margin-top:2px;}
+  .lbd-tbl .under{color:var(--blue);font-weight:600;}
+  .lbd-tbl .lbd-muted{color:var(--muted);}
+  .lbd-tbl tr.lbd-flag td{background:rgba(220,60,60,.06);}
+  .lbd-badge{display:inline-block;margin-top:3px;background:rgba(220,60,60,.14);color:var(--danger);border-radius:999px;padding:1px 8px;font-size:10.5px;font-weight:700;}
+  .lbd-pills{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px;}
+  .lbd-pill{background:none;border:1px solid var(--border);color:var(--text);border-radius:999px;padding:4px 11px;font-size:12px;cursor:pointer;font-family:inherit;}
+  .lbd-pill:hover{border-color:var(--accent);}
+  .lbd-pill.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700;}
+  .lbd-chip.flag b{color:var(--danger);}
   .lbd-link{color:var(--accent);font-weight:700;cursor:pointer;text-decoration:underline;background:none;border:none;padding:0;font-size:12px;text-align:left;}
   .lbd-sub{font-size:11px;color:var(--muted);margin:14px 0 6px;font-weight:600;}
   .lbd-filters{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin:4px 0 10px;}
@@ -861,15 +870,16 @@ function lbdBed(bed){
   const dlg = $('profDlg'), body = $('profBody'), lb = DATA.LABOR_BUDGET || {};
   LBD.fromBed = bed;
   if(!lines.length){ body.innerHTML = `<div style="font-weight:700;font-size:15px;">Bed ${esc(bed)}</div><div class="meta" style="margin-top:8px;">No labor lines for this bed in ${esc(lb.from || '')} to ${esc(lb.to || '')}.</div>`; if(!dlg.open) dlg.showModal(); return; }
-  const sum = (k) => lines.reduce((s, x) => s + Number(x.l[k] || 0), 0);
-  const actual = sum('actualHours'), budget = lines.reduce((s, x) => s + (x.l.status === 'UNAVAILABLE' ? 0 : Number(x.l.budgetHours || 0)), 0), over = sum('overHours');
+  const clean = lines.filter(x => !lbdOutlier(x.l)), flaggedN = lines.length - clean.length;
+  const sum = (k) => clean.reduce((s, x) => s + Number(x.l[k] || 0), 0);
+  const actual = sum('actualHours'), budget = clean.reduce((s, x) => s + (x.l.status === 'UNAVAILABLE' ? 0 : Number(x.l.budgetHours || 0)), 0), over = sum('overHours');
   const blk = lbdBlockOf(lines[0].l, bed);
   const st = (l) => l.status === 'OVER' ? `<span class="over">+${lbdH(l.overHours)}</span>` : l.status === 'UNDER' ? lbdH(l.underHours) + ' under' : l.status === 'AT' ? 'On budget' : 'No budget';
   const rows = lines.sort((a, b) => String(b.l.completed || '').localeCompare(String(a.l.completed || ''))).map(({ l, i }) => `<tr>
       <td><button class="lbd-link" onclick="lbdOpen(${i}, true)">${esc(l.activity || 'Activity')}</button><div class="rule">${esc(l.activityId || '')}</div></td>
       <td>${esc(l.worker || '')}</td><td>${esc(l.completed || '')}</td><td class="num">${lbdH(l.actualHours)}</td><td class="num">${l.status === 'UNAVAILABLE' ? '—' : lbdH(l.budgetHours)}</td><td class="num">${st(l)}</td></tr>`).join('');
   body.innerHTML = `<div style="font-weight:700;font-size:15px;">Bed ${esc(bed)}${blk ? ' · ' + esc(blk) : ''}</div>
-    <div class="meta" style="margin-bottom:8px;">Labor hours ${esc(lb.from || '')} to ${esc(lb.to || '')} · click an activity for its full profile</div>
+    <div class="meta" style="margin-bottom:8px;">Labor hours ${esc(lb.from || '')} to ${esc(lb.to || '')} · click an activity for its full profile${flaggedN ? ' · ' + flaggedN + ' flagged outlier' + (flaggedN === 1 ? '' : 's') + ' excluded from totals' : ''}</div>
     <div class="lbd-sum" style="margin:0 0 8px;"><div class="lbd-chip"><span>Actual</span><b>${lbdH(actual)}</b></div><div class="lbd-chip"><span>Budget</span><b>${lbdH(budget)}</b></div><div class="lbd-chip ${over ? 'over' : ''}"><span>Over by</span><b>${over ? '+' + lbdH(over) : '—'}</b></div></div>
     <div class="lbd-scroll" style="max-height:300px;"><table class="lbd-tbl"><thead><tr><th>Activity</th><th>Worker</th><th>Completed</th><th class="num">Actual</th><th class="num">Budget</th><th class="num">Result</th></tr></thead><tbody>${rows}</tbody></table></div>
     <div class="bar" style="margin-top:10px;"><button class="btn secondary" type="button" onclick="$('profDlg').close();LBD.f.bed=this.dataset.b;LBD.f.block='';LBD.open=true;renderLbDetail();" data-b="${attr(bed)}">Filter the list to this bed</button></div>`;
@@ -893,6 +903,49 @@ async function lbdLoad(force){
   } catch (e) { LBD.err = e.message || 'Could not load the labor budget details.'; LBD.data = null; }
   finally { LBD.loading = false; renderLbDetail(); }
 }
+/* Outlier timer sessions. A clock left running (e.g. overnight) inflates the hours. A line is flagged when its actual time is more than
+   3x its budget, or when a task with a budget of 60 min or less ran over 4 hours. Flagged lines stay visible in the table, but they are
+   left out of every total and count until the clock-out is corrected. Lines with no budget are never flagged. */
+const LBD_OUTLIER = { budgetMult: 3, shortTaskMaxH: 1, longRunH: 4 };
+function lbdOutlier(l){
+  const a = Number(l.actualHours || 0), b = Number(l.budgetHours);
+  if (!(b > 0) || !isFinite(a)) return false;
+  return a > LBD_OUTLIER.budgetMult * b || (b <= LBD_OUTLIER.shortTaskMaxH && a > LBD_OUTLIER.longRunH);
+}
+/* Status of a completed line, as the pill filter names it. */
+function lbdKind(l){ return l.status === 'OVER' ? 'over' : l.status === 'UNDER' ? 'under' : l.status === 'AT' ? 'match' : 'nobudget'; }
+/* Start - end for the table: same day shows the end time only. */
+function lbdRange(l){
+  const s = l.start ? new Date(l.start) : null, e = l.completed ? new Date(l.completed) : null;
+  if (!s || isNaN(s)) return e && !isNaN(e) ? fmtDT(l.completed) : '—';
+  if (!e || isNaN(e)) return fmtDT(l.start);
+  const t = (d) => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return fmtDT(l.start) + ' – ' + (s.toDateString() === e.toDateString() ? t(e) : fmtDT(l.completed));
+}
+function lbdView(k){ LBD.view = k; renderLbDetail(); }
+/* Top KPI tiles for a signed-in manager: the same activity roll-up as LaborBudget.gs, without the flagged outlier lines. */
+function lbdTiles(lines){
+  const lb = DATA.LABOR_BUDGET; if (!lb || !lb.counts) return;
+  const rd = (v) => Math.round(Number(v || 0) * 100) / 100, hrsTxt = (h) => rd(h) + ' h';
+  const acts = {}; let flagged = 0;
+  lines.forEach(l => {
+    if (lbdOutlier(l)) { flagged++; return; }
+    if (l.status === 'UNAVAILABLE') return;
+    const k = l.activityId || ('NA:' + String(l.activity || '').toLowerCase());
+    const A = acts[k] || (acts[k] = { bud: 0, act: 0 });
+    A.bud += Number(l.budgetHours || 0); A.act += Number(l.actualHours || 0);
+  });
+  let over = 0, under = 0, at = 0, overH = 0, underH = 0;
+  Object.values(acts).forEach(A => {
+    const d = rd(rd(A.act) - rd(A.bud));
+    if (Math.abs(d) < 0.005) at++; else if (d > 0) { over++; overH += d; } else { under++; underH -= d; }
+  });
+  $('kpiLbOver').textContent = over;  $('lbOverH').textContent = over ? '· +' + hrsTxt(overH) : '';
+  $('kpiLbUnder').textContent = under; $('lbUnderH').textContent = under ? '· ' + hrsTxt(underH) + ' left' : '';
+  $('kpiLbMatch').textContent = at;
+  const base = ($('lbNote').textContent || '').split(' Excludes ')[0];
+  $('lbNote').textContent = base + (flagged ? ' Excludes ' + flagged + ' flagged outlier session' + (flagged === 1 ? '' : 's') + ' until the clock-out is corrected.' : '');
+}
 function renderLbDetail(){
   const box = $('lbDetail'); if (!box) return;
   const lb = DATA.LABOR_BUDGET;
@@ -907,27 +960,36 @@ function renderLbDetail(){
   if (!LBD.data) { box.innerHTML = ''; return; }
 
   const lines = LBD.data.lines || [];
-  const allOver = lines.map((l, i) => { const bed = lbdBedOf(l); return { l, i, bed, block: lbdBlockOf(l, bed) }; })
-                       .filter(x => x.l.status === 'OVER');
-  // filter options come from the full over-budget set; the bed list narrows to the chosen block
-  const F = LBD.f, uniq = (arr) => Array.from(new Set(arr.filter(Boolean))).sort(lbdNum);
-  const blockOpts = uniq(allOver.map(x => x.block));
-  const bedOpts = uniq(allOver.filter(x => !F.block || x.block === F.block).map(x => x.bed));
-  const actOpts = uniq(allOver.map(x => x.l.activity || 'Unnamed activity'));
-  const workerOpts = uniq(allOver.map(x => x.l.worker));
-  const over = allOver.filter(x => (!F.block || x.block === F.block) && (!F.bed || x.bed === F.bed) &&
-                                   (!F.activity || (x.l.activity || 'Unnamed activity') === F.activity) && (!F.worker || x.l.worker === F.worker))
-                      .sort((a, b) => Number(b.l.overHours || 0) - Number(a.l.overHours || 0));
+  lbdTiles(lines);
+  const all = lines.map((l, i) => { const bed = lbdBedOf(l); return { l, i, bed, block: lbdBlockOf(l, bed), flag: lbdOutlier(l) }; });
+  const F = LBD.f, V = LBD.view || 'all', uniq = (arr) => Array.from(new Set(arr.filter(Boolean))).sort(lbdNum);
+  const blockOpts = uniq(all.map(x => x.block));
+  const bedOpts = uniq(all.filter(x => !F.block || x.block === F.block).map(x => x.bed));
+  const actOpts = uniq(all.map(x => x.l.activity || 'Unnamed activity'));
+  const workerOpts = uniq(all.map(x => x.l.worker));
+  // dropdown filters only; the pill filter is applied on top for the table
+  const base = all.filter(x => (!F.block || x.block === F.block) && (!F.bed || x.bed === F.bed) &&
+                               (!F.activity || (x.l.activity || 'Unnamed activity') === F.activity) && (!F.worker || x.l.worker === F.worker));
+  const view = base.filter(x => V === 'all' || (!x.flag && lbdKind(x.l) === V))
+                   .sort((a, b) => (b.flag ? 1 : 0) - (a.flag ? 1 : 0) || String(b.l.completed || '').localeCompare(String(a.l.completed || '')));
+  const overBase = base.filter(x => !x.flag && x.l.status === 'OVER');
+  const overCount = {};   // times this activity went over on this bed (flagged excluded)
+  all.forEach(x => { if (!x.flag && x.l.status === 'OVER') { const k = (x.l.activity || '') + '|' + x.bed; overCount[k] = (overCount[k] || 0) + 1; } });
+
   const sel = (k, label, opts, all) => `<label>${label}<select class="${F[k] ? 'on' : ''}" onchange="lbdSet('${k}', this.value)"><option value="">${all}</option>${opts.map(o => `<option value="${attr(o)}"${F[k] === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
   const anyF = !!(F.block || F.bed || F.activity || F.worker);
+  const pills = `<div class="lbd-pills">${[['all', 'All'], ['over', 'Over budget'], ['under', 'Under budget'], ['nobudget', 'No budget']]
+    .map(([k, t]) => `<button type="button" class="lbd-pill ${V === k ? 'on' : ''}" onclick="lbdView('${k}')">${t}</button>`).join('')}</div>`;
   const filterBar = `<div class="lbd-filters">${sel('block', 'Block', blockOpts, 'All blocks')}${sel('bed', 'Bed', bedOpts, 'All beds')}${sel('activity', 'Activity', actOpts, 'All activities')}${sel('worker', 'Worker', workerOpts, 'All workers')}
-      ${anyF ? '<button class="lbd-link" onclick="lbdClear()">Clear filters</button>' : ''}<span class="lbd-note">${anyF ? over.length + ' of ' + allOver.length + ' shown' : ''}</span></div>`;
-  const unavailable = lines.filter(l => l.status === 'UNAVAILABLE').length;
-  const totalOver = over.reduce((s, x) => s + Number(x.l.overHours || 0), 0);
+      ${anyF ? '<button class="lbd-link" onclick="lbdClear()">Clear filters</button>' : ''}<span class="lbd-note">${(anyF || V !== 'all') ? view.length + ' of ' + all.length + ' shown' : ''}</span></div>${pills}`;
 
-  // summary by activity type, so the biggest overruns are visible at a glance
+  const flaggedN = base.filter(x => x.flag).length;
+  const unavailable = base.filter(x => !x.flag && x.l.status === 'UNAVAILABLE').length;
+  const totalOver = overBase.reduce((s, x) => s + Number(x.l.overHours || 0), 0);
+
+  // summary by activity type (over budget only, flagged excluded)
   const byAct = {};
-  over.forEach(({ l, bed, block }) => {
+  overBase.forEach(({ l, bed, block }) => {
     const k = l.activity || 'Unnamed activity';
     const o = byAct[k] || (byAct[k] = { name: k, id: l.activityId || '', n: 0, actual: 0, budget: 0, over: 0, beds: {}, blocks: {} });
     if (bed) o.beds[bed] = true; if (block) o.blocks[block] = true;
@@ -936,12 +998,13 @@ function renderLbDetail(){
   const acts = Object.values(byAct).sort((a, b) => b.over - a.over);
 
   const summary = `<div class="lbd-sum">
-      <div class="lbd-chip over"><span>Activities over budget</span><b>${over.length}</b></div>
+      <div class="lbd-chip over"><span>Activities over budget</span><b>${overBase.length}</b></div>
       <div class="lbd-chip over"><span>Hours over, total</span><b>+${lbdH(totalOver)}</b></div>
       <div class="lbd-chip"><span>Activity types over</span><b>${acts.length}</b></div>
-      <div class="lbd-chip"><span>Budget not available</span><b>${unavailable}</b></div></div>`;
+      <div class="lbd-chip"><span>Budget not available</span><b>${unavailable}</b></div>
+      ${flaggedN ? `<div class="lbd-chip flag" title="Left out of totals until the clock-out is corrected"><span>Outliers flagged</span><b>${flaggedN}</b></div>` : ''}</div>`;
 
-  const actTable = acts.length ? `<div class="lbd-sub">By activity</div>
+  const actTable = acts.length ? `<div class="lbd-sub">Over budget, by activity</div>
     <div class="lbd-scroll"><table class="lbd-tbl"><thead><tr><th>Activity</th><th>Block</th><th>Bed</th><th class="num">Times over</th><th class="num">Actual</th><th class="num">Budget</th><th class="num">Over by</th></tr></thead><tbody>
       ${acts.map(a => { const bl = Object.keys(a.blocks).sort(lbdNum), bd = Object.keys(a.beds).sort(lbdNum);
         const open = !!LBD.exp[a.name], max = 4;
@@ -951,28 +1014,36 @@ function renderLbDetail(){
         return `<tr><td><b>${esc(a.name)}</b>${a.id ? `<div class="rule">${esc(a.id)}</div>` : ''}</td><td>${blkHtml}</td><td>${bedsHtml}</td><td class="num">${a.n}</td><td class="num">${lbdH(a.actual)}</td><td class="num">${lbdH(a.budget)}</td><td class="num over">+${lbdH(a.over)}</td></tr>`; }).join('')}
     </tbody></table></div>` : '';
 
-  const sessRows = over.map(({ l, i, bed, block }) => `<tr>
+  const sessRows = view.map(({ l, i, bed, block, flag }) => {
+    const kind = lbdKind(l), times = overCount[(l.activity || '') + '|' + bed] || 0;
+    const res = flag ? `<span class="lbd-muted">+${lbdH(l.overHours)} · excluded</span>`
+      : kind === 'over' ? `<span class="over">+${lbdH(l.overHours)}</span>`
+      : kind === 'under' ? `<span class="under">${lbdH(l.underHours)} under</span>`
+      : kind === 'match' ? `<span class="lbd-muted">on budget</span>`
+      : `<span class="lbd-muted">no budget</span>`;
+    return `<tr class="${flag ? 'lbd-flag' : ''}">
       <td><button class="lbd-link" onclick="lbdOpen(${i})">${esc(l.activity || 'Activity')}</button>
-        <div class="rule">${esc(l.activityId || '')}${l.budgetRule ? ' · ' + esc(l.budgetRule) : ''}</div></td>
+        <div class="rule">${esc(l.activityId || '')}${l.worker ? ' · ' + esc(l.worker) : ''}${l.budgetRule ? ' · ' + esc(l.budgetRule) : ''}</div>${flag ? '<span class="lbd-badge">Outlier · check clock-out</span>' : ''}</td>
+      <td>${esc(lbdRange(l))}</td>
       <td>${esc(block || '—')}</td>
       <td>${lbdBedLink(bed)}</td>
-      <td>${esc(l.worker || '')}</td>
-      <td>${esc(l.completed || '')}</td>
+      <td class="num">${times}</td>
       <td class="num">${lbdH(l.actualHours)}</td>
-      <td class="num">${lbdH(l.budgetHours)}</td>
-      <td class="num over">+${lbdH(l.overHours)}</td></tr>`).join('');
-  const sessTable = over.length
-    ? `<div class="lbd-sub">Over budget, by activity (click an activity to see actual vs budget)</div>
-       <div class="lbd-scroll"><table class="lbd-tbl"><thead><tr><th>Activity</th><th>Block</th><th>Bed</th><th>Worker</th><th>Completed</th><th class="num">Actual</th><th class="num">Budget</th><th class="num">Over by</th></tr></thead><tbody>${sessRows}</tbody></table></div>`
-    : `<div class="meta" style="margin-top:12px;">${anyF ? 'No over-budget activities match these filters.' : 'No activities went over budget in this period.'}</div>`;
+      <td class="num">${kind === 'nobudget' ? '—' : lbdH(l.budgetHours)}</td>
+      <td class="num">${res}</td></tr>`;
+  }).join('');
+  const sessTable = view.length
+    ? `<div class="lbd-sub">Completed activities (${view.length})</div>
+       <div class="lbd-scroll"><table class="lbd-tbl"><thead><tr><th>Activity</th><th>Start – end</th><th>Block</th><th>Bed</th><th class="num">Times over</th><th class="num">Actual</th><th class="num">Budget</th><th class="num">Over by</th></tr></thead><tbody>${sessRows}</tbody></table></div>`
+    : `<div class="meta" style="margin-top:12px;">${(anyF || V !== 'all') ? 'No completed activities match these filters.' : 'No completed activities in this period.'}</div>`;
 
   const kpiCard = box.parentElement; if (kpiCard) kpiCard.classList.toggle('lb-open', !!LBD.open);
   if (!LBD.open) {
-    box.innerHTML = `<div class="lbd-wrap" style="padding-top:8px;margin-top:4px;"><button class="lbd-link" onclick="lbdToggle()">&#9656; Show activities over budget (${allOver.length})</button></div>`;
+    box.innerHTML = `<div class="lbd-wrap" style="padding-top:8px;margin-top:4px;"><button class="lbd-link" onclick="lbdToggle()">&#9656; Show labor budget by activity (${all.length} completed)</button></div>`;
     return;
   }
   box.innerHTML = `<div class="lbd-wrap">
-      <div class="lbd-head"><h3>Activities over budget</h3><span><button class="lbd-link" onclick="lbdLoad(true)">Refresh</button> &nbsp; <button class="lbd-link" onclick="lbdToggle()">Hide</button></span></div>
+      <div class="lbd-head"><h3>Completed activities vs budget</h3><span><button class="lbd-link" onclick="lbdLoad(true)">Refresh</button> &nbsp; <button class="lbd-link" onclick="lbdToggle()">Hide</button></span></div>
       ${filterBar}${summary}${actTable}${sessTable}</div>`;
 }
 /* Activity profile with the budget comparison for one completed line. */
