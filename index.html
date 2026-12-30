@@ -70,6 +70,10 @@
   .lbd-pill:hover{border-color:var(--accent);}
   .lbd-pill.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700;}
   .lbd-chip.flag b{color:var(--danger);}
+  .panel-grid.two{grid-template-columns:1fr 1fr !important;grid-template-rows:auto !important;}
+  .panel-grid.two .stack{grid-template-rows:auto !important;}
+  @media(max-width:900px){.panel-grid.two{grid-template-columns:1fr !important;}}
+  #sfBox,#blkBox{margin-top:16px;}
   .lbd-filters input[type=date]{background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:5px 7px;font-size:12px;font-family:inherit;color-scheme:dark light;min-width:130px;}
   .lbd-filters input.on{border-color:var(--accent);}
   /* GH organisation: status pill in the header, light Worker Location Board, Active Lifecycle Cards */
@@ -271,7 +275,7 @@
 
   <section class="state-sum" id="stateSum" aria-label="Bed and cohort state summary"></section>
 
-  <div class="panel-grid">
+  <div class="panel-grid two">
     <div class="panel">
       <div class="panel-head">
         <span class="icon">&#128209;</span>
@@ -281,6 +285,23 @@
       <div class="panel-body" id="pvBody"></div>
     </div>
 
+    <div class="panel wk-hl">
+      <div class="panel-head hasfilter">
+        <span class="icon">&#128119;</span>
+        <div class="titles"><h2>Worker Location Board</h2><div class="desc">Last validated scan</div></div>
+        <div class="dfilter" data-ds="worker"><label>From <input type="date" data-k="worker" data-end="from" aria-label="From date"></label><label>To <input type="date" data-k="worker" data-end="to" aria-label="To date"></label><button type="button" data-k="worker" data-q="today">Today</button><button type="button" data-k="worker" data-q="7">7 days</button><button type="button" data-k="worker" data-q="30">30 days</button><button type="button" data-k="worker" data-q="clear">All dates</button><span class="dfnote" id="dfn-worker"></span></div>
+      </div>
+      <div class="panel-body">
+        <table id="workerTable">
+          <thead><tr><th>Worker</th><th>Bed</th><th>Activity</th><th>Status</th><th>Started</th><th>Completed</th><th>Verified</th></tr></thead>
+          <tbody id="workerBody"></tbody>
+        </table>
+        <div class="empty" id="workerEmpty" style="display:none;">No worker activity logged yet.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel-grid two">
     <div class="panel">
       <div class="panel-head">
         <span class="icon">&#127793;</span>
@@ -301,7 +322,12 @@
         <div class="note">Read from the propagation schedule: scheduled propagation tasks, batch start and transplant-ready dates, each unplanted cohort's propagation plan, and harvest windows opening.</div>
       </div>
     </div>
+  </div>
 
+  <section class="state-sum" id="sfBox" aria-label="Shortfall crop cohorts" style="display:none"></section>
+  <section class="state-sum" id="blkBox" aria-label="Bed status by block"></section>
+
+  <div class="panel-grid two">
     <div class="panel">
       <div class="panel-head">
         <span class="icon">&#128737;</span>
@@ -310,21 +336,6 @@
       <div class="panel-body">
         <div style="font-size:11px;color:var(--muted);margin-bottom:8px;">Cadence: every 7 days during growth · <span id="scoutSummary">loading…</span></div>
         <div id="scoutBody"></div>
-      </div>
-    </div>
-
-    <div class="panel wk-hl">
-      <div class="panel-head hasfilter">
-        <span class="icon">&#128119;</span>
-        <div class="titles"><h2>Worker Location Board</h2><div class="desc">Last validated scan</div></div>
-        <div class="dfilter" data-ds="worker"><label>From <input type="date" data-k="worker" data-end="from" aria-label="From date"></label><label>To <input type="date" data-k="worker" data-end="to" aria-label="To date"></label><button type="button" data-k="worker" data-q="today">Today</button><button type="button" data-k="worker" data-q="7">7 days</button><button type="button" data-k="worker" data-q="30">30 days</button><button type="button" data-k="worker" data-q="clear">All dates</button><span class="dfnote" id="dfn-worker"></span></div>
-      </div>
-      <div class="panel-body">
-        <table id="workerTable">
-          <thead><tr><th>Worker</th><th>Bed</th><th>Activity</th><th>Status</th><th>Started</th><th>Completed</th><th>Verified</th></tr></thead>
-          <tbody id="workerBody"></tbody>
-        </table>
-        <div class="empty" id="workerEmpty" style="display:none;">No worker activity logged yet.</div>
       </div>
     </div>
 
@@ -530,7 +541,7 @@ function renderStateSummary(beds, cohortProd, caq){
   const sfRows = shortfallLive.slice(0, 40).map(c => `<tr><td><b>${esc(c.Crop_Name || c.Crop_ID || '')}</b></td><td>${esc(c.Cohort_ID || '')}</td><td>${esc(c.Location_ID || '—')}</td><td>${esc(String(c.Cohort_Status || '').replace(/_/g,' '))}</td></tr>`).join('');
   const sfMore = shortfallLive.length > 40 ? `<div class="ss-note">+${shortfallLive.length - 40} more</div>` : '';
   const sfDetails = shortfallLive.length
-    ? `<details class="ss-blocks" open><summary>Shortfall crop cohorts (${shortfallLive.length})</summary><table><thead><tr><th>Crop</th><th>Cohort</th><th>Bed</th><th>Status</th></tr></thead><tbody>${sfRows}</tbody></table>${sfMore}</details>`
+    ? `<details class="ss-blocks"><summary>Shortfall crop cohorts (${shortfallLive.length})</summary><table><thead><tr><th>Crop</th><th>Cohort</th><th>Bed</th><th>Status</th></tr></thead><tbody>${sfRows}</tbody></table>${sfMore}</details>`
     : '';
 
   const cols = SS_BED_CATS.map(c => c.k);
@@ -538,8 +549,9 @@ function renderStateSummary(beds, cohortProd, caq){
   box.innerHTML = `<div class="ss-head"><h2>Bed &amp; Cohort State</h2><span class="ss-note">${total} beds · ${real.length} cohorts · live from BED_MASTER and COHORT_PRODUCTION</span></div>
     <div class="ss-sub" style="margin-top:4px;">Beds</div><div class="ss-bar">${bar}</div><div class="ss-tiles">${bedTiles}</div>
     <div class="ss-sub">Cohorts</div><div class="ss-tiles">${cohTiles}</div>
-    ${sfDetails}
-    <details class="ss-blocks"><summary>Bed status by block</summary><table><thead><tr><th>Block</th><th>Beds</th>${SS_BED_CATS.map(c => `<th>${esc(c.label.split(' / ')[0])}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></details>`;
+`;
+  $('sfBox').innerHTML = sfDetails; $('sfBox').style.display = shortfallLive.length ? '' : 'none';
+  $('blkBox').innerHTML = `    <details class="ss-blocks"><summary>Bed status by block</summary><table><thead><tr><th>Block</th><th>Beds</th>${SS_BED_CATS.map(c => `<th>${esc(c.label.split(' / ')[0])}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></details>`;
 }
 /* Active Lifecycle Card (GH layout): bed · crop, stage chip, wave / planted / day, and the harvest bar only when the cohort carries harvest dates. */
 function lcCard(c){
